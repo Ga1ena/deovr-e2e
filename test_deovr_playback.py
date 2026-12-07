@@ -2,6 +2,7 @@
 import logging
 import os
 import re
+from urllib.parse import urlparse
 
 import pytest
 from playwright.sync_api import ElementHandle, Page, expect
@@ -12,12 +13,14 @@ log = logging.getLogger(__name__)
 # --- Settings (environment variables override the defaults) ----------------------------
 BASE_URL = os.getenv("DEOVR_URL", "https://deovr.com/")
 SEARCH_QUERY = os.getenv("DEOVR_QUERY", "VR180")
-PLAYER_IFRAME = os.getenv("DEOVR_PLAYER_IFRAME")  # CSS selector, only if the player is in an <iframe>
 WATCH_SEC = float(os.getenv("DEOVR_WATCH_SEC", "0"))  # demo mode: keep watching N more seconds
 
 PLAY_TIMEOUT_MS = 30_000      # an 8K stream needs time to buffer
 ADVANCE_TIMEOUT_MS = 15_000
 MIN_PROGRESS_SEC = 1.0
+
+# The host comes from BASE_URL, so DEOVR_URL (e.g. a staging site) works with the link patterns too.
+_HOST = re.escape((urlparse(BASE_URL).hostname or "deovr.com").removeprefix("www."))
 
 # A video ID is exactly 6 characters [a-z0-9] with no prefix and not necessarily a digit
 # (/s4997e, /kp6s24, /aqsxnw). Service pages /videos and /photos also have 6 letters, so they
@@ -25,10 +28,10 @@ MIN_PROGRESS_SEC = 1.0
 _NOT_VIDEO = "videos|photos|search|signin|signup|upload|logout"
 VIDEO_ID = rf"(?!(?:{_NOT_VIDEO})(?:[/?#]|$))[a-z0-9]{{6}}"
 VIDEO_PATH_RE = re.compile(
-    rf"^(?:https?://(?:www\.)?deovr\.com)?/{VIDEO_ID}/?(?:[?#].*)?$", re.I
+    rf"^(?:https?://(?:www\.)?{_HOST}(?::\d+)?)?/{VIDEO_ID}/?(?:[?#].*)?$", re.I
 )
 VIDEO_URL_RE = re.compile(
-    rf"^https?://(?:www\.)?deovr\.com/{VIDEO_ID}/?(?:[?#].*)?$", re.I
+    rf"^https?://(?:www\.)?{_HOST}(?::\d+)?/{VIDEO_ID}/?(?:[?#].*)?$", re.I
 )
 
 # Buttons are searched only inside dialogs/banners so that no ordinary button is clicked by
@@ -156,7 +159,7 @@ def search_for(page: Page, query: str) -> None:
     expect(search_box).to_be_visible(timeout=10_000)
     search_box.fill(query)
     search_box.press("Enter")
-    expect(page).not_to_have_url(BASE_URL, timeout=15_000)  # search opens /search?q=...
+    expect(page).to_have_url(re.compile(r"/search\b"), timeout=15_000)  # search opens /search?q=...
 
 
 def pick_video_href(page: Page) -> str:
@@ -235,17 +238,11 @@ def open_first_video(page: Page, attempts: int = 3) -> None:
     ) from last_error
 
 
-def player_frame(page: Page):
-    if PLAYER_IFRAME:
-        return page.locator(PLAYER_IFRAME).element_handle(timeout=10_000).content_frame()
-    return page.main_frame
-
-
 def find_main_video(page: Page, timeout_ms: int) -> ElementHandle | None:
     """Return the main <video> or None. The video page also holds paused hover previews, so
     "the first <video>" is wrong; the main one may appear only after the start button."""
     try:
-        handle = player_frame(page).wait_for_function(JS_MAIN_VIDEO, timeout=timeout_ms)
+        handle = page.wait_for_function(JS_MAIN_VIDEO, timeout=timeout_ms)
     except PlaywrightTimeout:
         return None
     return handle.as_element()
@@ -295,7 +292,7 @@ def wait_condition(page: Page, handle: ElementHandle, expression: str, arg, time
     """True if the condition became true in time. A timeout here is expected, not an error."""
     try:
         # Not handle.owner_frame(): it may return None for an element detached from the DOM.
-        player_frame(page).wait_for_function(expression, arg=arg, timeout=timeout_ms)
+        page.wait_for_function(expression, arg=arg, timeout=timeout_ms)
         return True
     except PlaywrightTimeout:
         return False
@@ -322,10 +319,11 @@ def start_playback(page: Page) -> ElementHandle:
     if first_play.count():
         first_play.click(timeout=10_000)
     else:
-        # Pressing the button on an already playing video would pause it.
+        # Click only if the video is really paused: a video that autoplays but is still
+        # buffering is not paused, and a click would pause it. assert_playing verifies the rest.
         handle = find_main_video(page, timeout_ms=3_000)
-        if handle and wait_condition(page, handle, JS_IS_PLAYING, handle, timeout_ms=3_000):
-            log.info("Playback is already running.")
+        if handle and not handle.evaluate("v => v.paused"):
+            log.info("Playback has already started.")
             return handle
         play_pause.click(timeout=10_000)
 

@@ -4,7 +4,7 @@ A single end-to-end test in Python 3 with pytest and Playwright (sync API).
 
 **Scenario:** open https://deovr.com/ -> find a video through search -> open the video page from the results -> start playback in the web player and check, by the state of the `<video>` element, that it is really playing (not paused, there is data for the next frames, `currentTime` grows).
 
-How I worked with AI while building this test (prompts, what I had to fix by hand): see [AI_WORKFLOW.md](AI_WORKFLOW.md). A Russian version of this README is in [README.ru.md](README.ru.md).
+The test scenario (preconditions, steps, expected results) is in [TEST_SCENARIO.md](TEST_SCENARIO.md). How I worked with AI while building this test (prompts, what I had to fix by hand): see [AI_WORKFLOW.md](AI_WORKFLOW.md). A Russian version of this README is in [README.ru.md](README.ru.md).
 
 ## Setup
 
@@ -39,7 +39,6 @@ Environment variables (optional):
 |---|---|---|
 | `DEOVR_URL` | `https://deovr.com/` | address of the environment under test |
 | `DEOVR_QUERY` | `VR180` | a search query that should return results |
-| `DEOVR_PLAYER_IFRAME` | not set | CSS selector of an iframe, if the player ends up inside one |
 | `DEOVR_WATCH_SEC` | `0` | demo mode: keep watching playback for N more seconds of video after the check |
 
 ## How to see the playback with your own eyes
@@ -84,7 +83,7 @@ On failure, the message contains a snapshot of the state (`paused`, `readyState`
 | **Cookie/consent banners and an age gate** cover the page | Open the site in a clean profile. If a banner appears, find its container and button text and update `OVERLAY_SCOPE` and `OVERLAY_BUTTON_RE`. Add an age gate as a separate explicit step. |
 | **Feed and results load lazily and are re-rendered** | Reload the page on a slow network (DevTools -> Network -> Slow 4G). The test waits until the list of links stops changing. |
 | **Markup changes.** Hashed classes change with every build | The test uses `id` and `data-testid`. If it fails, re-check them in Elements. |
-| **A different player structure.** If the site moves to WebCodecs or puts `<video>` in an iframe | Console: `document.querySelectorAll('video').length`, `canvas`. For an iframe, set `DEOVR_PLAYER_IFRAME`. The error message shows the `tracked` list (elements `play()` was called on). |
+| **A different player structure.** If the site moves to WebCodecs or puts the player into an iframe | Console: `document.querySelectorAll('video').length`, `canvas`, and check whether the player is inside an `<iframe>`. The test expects the player in the main document and does not support iframes. The error message shows the `tracked` list (elements `play()` was called on). |
 | **Premium videos.** They may have no web player | The test skips cards with the Premium badge. Re-check the badge on the results page if the choice starts landing on premium videos. |
 | **Codecs and GPU.** HEVC/H.264 support depends on the OS and the browser build; WebGL may be unavailable in headless mode | On Windows 10 the bundled Chromium played `h265` 2160p. On Linux or in CI the result may differ. If `error.code == 4`, run with `--browser-channel chrome` and `--headed`. |
 | **Autoplay and gestures.** Clicking an already playing video pauses it | The test presses `play-pause-btn` only if the video is not playing. |
@@ -94,6 +93,7 @@ On failure, the message contains a snapshot of the state (`paused`, `readyState`
 
 ## Known limitations
 
+- `currentTime` growing proves that the media element is playing; it does not prove that the picture is drawn on the canvas (a WebGL rendering failure would not be caught).
 - The test runs as a **guest**: the site may behave differently for signed-in users and in other regions.
 - The test verifies playback in the web player. The "Play in VR" button (sending to a headset) needs an account and a device and is out of scope.
 - With pytest 9.1 and newer, a yellow `PytestRemovedIn10Warning` about the `base_url` fixture appears at the end of the run ("Session-scoped fixtures defined as instance methods are deprecated"). It comes from the Playwright pytest plugin (or one of its dependencies), not from this project: the project defines no `base_url` fixture and no test classes. It does not affect the result of the test; pytest only announces that this pattern will stop working in pytest 10, so the plugin has to be fixed upstream.

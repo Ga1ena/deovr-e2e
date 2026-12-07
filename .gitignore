@@ -1,0 +1,23 @@
+# Python / tooling
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Test artifacts (screenshots, videos and traces may contain signed CDN links)
+test-results/
+*.webm
+*.har
+trace.zip
+
+# Secrets, in case a login is ever added
+.env
+
+# IDE and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local helper script, not part of the solution
+inspect_page.py
